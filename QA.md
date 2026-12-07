@@ -18,6 +18,12 @@ Verifikasi 7 Desember 2026 menggunakan Python 3.13.18, Playwright 1.65.3, dan Ch
 - Seluruh server pengujian yang dijalankan sudah dihentikan. Metadata eksekusi: `tests/output/test-environment.json`.
 - Proyek tidak menyediakan konfigurasi lint atau langkah build terpisah.
 
+## Verifikasi tema hitam putih
+
+Palet antarmuka, dua seri grafik, favicon, dan warna browser diperbarui menjadi monokrom. Status memakai label serta variasi latar/batas, termasuk garis putus-putus untuk payout menunggu. Pengujian ulang lulus: 55 tes unit, 21 skenario E2E, 7 skenario validasi, dan 15 pemeriksaan layout.
+
+Audit tambahan memeriksa 17.608 properti warna terhitung pada kelima halaman di lebar 1440 dan 390 px; seluruhnya netral. Pasangan teks yang diperiksa mempunyai kontras minimum 7,43:1. Palet pada hover, fokus, dan dialog juga lulus. Ini merupakan pemeriksaan terarah, bukan audit aksesibilitas menyeluruh. Screenshot ringkasan desktop/mobile diperiksa langsung; laporan: `tests/output/monochrome-result.json`, screenshot: `tests/output/monochrome-overview-1440.png` dan `tests/output/monochrome-overview-390.png`.
+
 ## Catatan kestabilan
 
 Sebelum rebuild layout, eksekusi E2E pertama lulus sembilan skenario, lalu timeout 5 detik ketika memuat ulang journal setelah simulasi konflik revisi IndexedDB; halaman masih menampilkan status membuka penyimpanan. Tujuh skenario tambahan tetap lulus. Eksekusi diagnostik berikutnya lulus 21 skenario, diikuti dua eksekusi normal yang juga lulus, tanpa perubahan pada kode aplikasi atau tes. Penyebab timeout belum terkonfirmasi, sehingga hasil ini tidak diklaim sebagai perbaikan bug. Screenshot dan teks kegagalan awal dipertahankan di `tests/output/failure.png` dan `tests/output/failure-state.txt`.
