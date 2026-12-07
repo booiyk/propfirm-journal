@@ -3,12 +3,13 @@ import json
 from pathlib import Path
 from time import monotonic
 from playwright.sync_api import sync_playwright, expect
+from browser_support import launch_browser
 
 OUT = Path(__file__).resolve().parent / 'output'
 OUT.mkdir(parents=True, exist_ok=True)
 checks, failures = [], []
 with sync_playwright() as playwright:
-    browser = playwright.chromium.launch()
+    browser = launch_browser(playwright)
     try:
         for cycle in range(24):
             context = browser.new_context()

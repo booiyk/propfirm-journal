@@ -28,28 +28,30 @@ window.JournalStore = (() => {
   }
   async function read() {
     const value = await readRecord();
-    return value ? { ...value, data: Ledger.validateData(value.data), revision: normalizeRevision(value.revision) } : { data: Ledger.emptyData(), revision: 0, savedAt: null };
+    const data = value ? Ledger.validateStoredData(value.data) : Ledger.emptyData();
+    return { ...value, data, revision: normalizeRevision(value?.revision), savedAt: value?.savedAt ?? null, issues: Ledger.validationIssues(data), backupBytes: Ledger.backupBytes(data) };
   }
   async function readRevision() {
     return normalizeRevision((await readRecord())?.revision);
   }
   async function save(data, expectedRevision) {
-    const safe = Ledger.validateData(data);
-    Ledger.serializeBackup(safe);
+    const safe = Ledger.validateStoredData(data);
     const db = await open();
     return new Promise((resolve, reject) => {
       const transaction = db.transaction('workspace', 'readwrite');
       const store = transaction.objectStore('workspace');
       const request = store.get('journal');
-      let result, conflict = false;
+      let result, conflict = false, validationError;
       request.onsuccess = () => {
         const revision = normalizeRevision(request.result?.revision);
         if (revision !== expectedRevision) { conflict = true; transaction.abort(); return; }
+        try { Ledger.validateUpdate(safe, request.result?.data); }
+        catch (error) { validationError = error; transaction.abort(); return; }
         result = { data: safe, revision: normalizeRevision(revision + 1), savedAt: new Date().toISOString() };
         store.put(result, 'journal');
       };
       transaction.oncomplete = () => resolve(result);
-      transaction.onabort = () => reject(new Error(conflict ? 'Data berubah di tab lain. Tutup formulir lalu muat ulang sebelum mengedit.' : 'Data belum tersimpan. Ruang penyimpanan mungkin penuh; hapus lampiran besar atau buat backup.'));
+      transaction.onabort = () => reject(validationError || new Error(conflict ? 'Data berubah di tab lain. Tutup formulir lalu muat ulang sebelum mengedit.' : 'Data belum tersimpan. Ruang penyimpanan mungkin penuh; hapus lampiran besar atau buat backup.'));
       transaction.onerror = () => { /* onabort reports the final result */ };
     });
   }
@@ -65,5 +67,5 @@ window.JournalStore = (() => {
       transaction.onerror = () => reject(transaction.error);
     });
   }
-  return { read, readRevision, save, backupTime };
+  return { read, readRaw: readRecord, readRevision, save, backupTime };
 })();

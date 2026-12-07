@@ -5,6 +5,7 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 from playwright.sync_api import sync_playwright, expect
+from browser_support import launch_browser
 
 OUT = Path(__file__).resolve().parent / 'output'
 OUT.mkdir(parents=True, exist_ok=True)
@@ -24,7 +25,7 @@ def fits(page):
 
 
 with sync_playwright() as p:
-    browser = p.chromium.launch()
+    browser = launch_browser(p)
     context = browser.new_context(viewport={'width': 1440, 'height': 1000}, reduced_motion='reduce')
     page = context.new_page()
     page.on('pageerror', lambda error: errors.append(str(error)))

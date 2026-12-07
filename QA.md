@@ -1,6 +1,24 @@
 # Laporan QA Propfolio
 
-Status: hasil rebuild dan audit dicatat terpisah di bawah. Batas browser dan hosting tetap berlaku.
+Status: hasil terbaru ada pada bagian pertama; bagian audit dan rebuild setelahnya merupakan riwayat. Batas perangkat fisik, pembaca layar, Safari asli, dan hosting tetap berlaku.
+
+## Perbaikan audit lanjutan — 7 Desember 2026
+
+Tes unit lulus 76/76. Delapan suite browser mencakup 114 pemeriksaan pada Chromium dan Firefox, serta 113 pada WebKit: E2E 22/22/21, edge 7, layout 15, reliability 23, startup 24 siklus, sinkronisasi 11, data legacy 7, dan aksesibilitas otomatis 5. Regresi keyboard per karakter ditambahkan khusus input native Chromium dan fallback teks Firefox; WebKit tetap menguji perubahan bulan lewat pemilihan nilai. Masing-masing suite telah lulus pada Chromium, Firefox, dan Playwright WebKit; suite yang terdampak perubahan terakhir diuji ulang secara terarah. Hasil ini bukan klaim satu eksekusi penuh tanpa kegagalan sebelumnya. Log per-engine dan laporan tindak lanjut berada di `tests/output/`; workflow mengulangi seluruh suite pada ketiga engine sebelum deployment.
+
+Perbaikan dan bukti regresi:
+
+- Form, konfirmasi hapus, dan impor mempertahankan snapshot serta revisi asal. Pembacaan tab lain yang tertunda tidak boleh mengganti data ketika dialog terbuka, menimpa hasil simpan, atau masuk ke mode contoh. Refresh diantrekan dan dijalankan setelah dialog ditutup. Scope akun/firm yang tidak ada lagi dibersihkan dan pagination direset.
+- Data lama yang valid secara struktur tetap terbuka bila aturan tanggal/signature baru menandainya. Panel perhatian menunjukkan baris bermasalah; data dan lampiran asal tidak dihapus. Perubahan baru tetap ketat, sedangkan pengecualian hanya berlaku pada nilai lama yang persis sama. Tes mencakup perpindahan zona waktu.
+- Journal dengan 17 lampiran maksimum dapat dikurangi bertahap 17 → 16 → 15 → 14 sampai backup kembali di bawah 100 MiB. Jumlah akun tetap 17; setiap penyimpanan mengurangi ukuran, menaikkan revisi, dan mempertahankan lampiran lain. Pertumbuhan, penyimpanan tanpa pengurangan di atas batas, serta konflik revisi tetap ditolak secara atomik.
+- Salinan mentah mempertahankan record asli beserta revisinya, termasuk saat startup gagal karena struktur rusak. Format ini ditandai `PropfolioRecovery`, ditolak sebagai impor normal, dan tidak menghapus pengingat backup. Lampiran legacy yang tidak cocok signature tidak ditawarkan sebagai unduhan dokumen normal.
+- Firefox memakai fallback teks untuk input bulan; nilai bulan lengkap kini diterapkan saat input. Perubahan bulan hanya memperbarui grafik dan tabel agar kontrol native tidak dibuat ulang setiap digit; identitas input, fokus, periode, dan angka akhir diuji dengan ketikan keyboard. Fokus dialog dikembalikan ke pemicunya secara eksplisit, termasuk di WebKit. Tidak ada pelonggaran assertion untuk kedua bug aplikasi tersebut.
+- Pemeriksaan aksesibilitas otomatis mencakup skip link, landmark/heading, nama kontrol dan ID unik, fokus dialog, traversal keyboard mobile, serta sentuhan sintetis. WebKit pada macOS memakai Option+Tab sesuai navigasi kontrol bawaannya. Profil tes Firefox menjawab permintaan izin penyimpanan melalui preferensi pengujian Mozilla; aplikasi tetap membaca keputusan browser sebenarnya.
+- CI menguji pull request tanpa deployment, memisahkan packaging dari tes, menunggu required check agregat, dan menyimpan diagnostik fixture selama tujuh hari. Artefak publik tetap delapan aset aplikasi ditambah `.nojekyll`. Aktivasi branch protection dan keberhasilan deployment diperiksa terpisah melalui GitHub API setelah push.
+
+Panel perhatian data lama diperiksa secara visual pada 1440 px dan 390 px; teks/tombol tetap terbaca dengan tema monokrom dan tanpa overflow dokumen. Lima pemeriksaan HTTP GET/HEAD serta penolakan source pengembang lulus; header lokal dan panjang konten sesuai. Bukti: `tests/output/maintenance-1440.png`, `maintenance-390.png`, dan `final-http-check.json`.
+
+Tidak ada dependency aplikasi baru. Tidak tersedia konfigurasi lint atau langkah build terpisah; pemeriksaan sintaks JavaScript/Python, dependensi Python, whitelist artefak, dan `git diff --check` digunakan bersama pengujian perilaku. Runner menghentikan server localhost dan proses browser miliknya sendiri. Detail prosedur operasional dan keputusan lisensi/domain yang masih diperlukan ada di `OPERATIONS.md`.
 
 ## Hasil audit dan perbaikan — 7 Desember 2026
 
@@ -66,7 +84,7 @@ Validasi lampiran backup semula menerima Base64 kosong, padding salah, tambahan 
 
 ## Batas verifikasi
 
-Safari, Firefox, dan perangkat HP fisik belum diuji. Pengujian mobile memakai emulasi viewport Chromium. Pemeriksaan visual mencakup tampilan representatif; ini bukan audit aksesibilitas menyeluruh. Pengukuran overflow browser lulus.
+Chromium, Firefox, dan engine Playwright WebKit telah diuji otomatis. Aplikasi Safari asli, screen reader nyata, dan perangkat HP fisik belum diuji. Pengujian mobile memakai emulasi viewport serta sentuhan sintetis; Firefox tidak mendukung flag emulasi `is_mobile`. Pemeriksaan visual mencakup tampilan representatif; ini bukan audit aksesibilitas menyeluruh. Pengukuran overflow browser lulus.
 
 Lampiran diperlakukan sebagai file yang diunduh, bukan dipratinjau sebagai HTML. Validasi MIME/Base64/signature/ukuran dan ekstensi unduhan aman bukan pemindai malware atau pemeriksa struktur dokumen mendalam.
 

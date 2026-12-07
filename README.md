@@ -52,11 +52,13 @@ Pulihkan dari backup mengganti seluruh journal, setelah file divalidasi dan peng
 
 Bukti didukung: PNG, JPEG, WebP, PDF; maksimal 5 MiB per file. MIME, Base64, signature awal, dan ukuran diperiksa; nama unduhan memakai ekstensi sesuai tipe yang diizinkan. Ini bukan pemindai malware atau pemeriksa struktur file lengkap. Tanggal pembelian, biaya, dan payout tidak boleh melebihi hari ini, termasuk melalui impor.
 
-Batas seluruh backup adalah 100 MiB setelah serialisasi JSON, termasuk Base64 lampiran dan metadata. Batas yang sama diperiksa sebelum penyimpanan, ekspor, dan impor agar perubahan baru tidak menghasilkan backup yang ditolak oleh pemulihan. Perubahan yang melewati batas ditolak sebelum menulis data. Kurangi atau lepaskan lampiran pada formulir sebelum menyimpan. Ruang total juga mengikuti kapasitas dan kebijakan browser; kegagalan tulis ditampilkan dan data tidak dianggap tersimpan.
+Batas seluruh backup adalah 100 MiB setelah serialisasi JSON, termasuk Base64 lampiran dan metadata. Batas yang sama berlaku pada journal baru, ekspor normal, dan impor normal. Untuk journal lama yang sudah melampaui batas, perubahan yang benar-benar mengecilkan ukurannya tetap diperbolehkan agar lampiran dapat dibersihkan bertahap. Penambahan ukuran dan penyimpanan tanpa pengurangan tetap ditolak sampai ukuran kembali di bawah batas. Ruang total juga mengikuti kapasitas dan kebijakan browser; kegagalan tulis ditampilkan dan data tidak dianggap tersimpan.
 
 Pengingat backup muncul ketika ada akun dan perubahan yang lebih baru dari unduhan terakhir. Pengaturan menampilkan perkiraan pemakaian/kuota origin dan tombol meminta penyimpanan tetap jika didukung browser. Izin ini tidak melindungi dari penghapusan manual data browser dan tidak menggantikan backup JSON.
 
-Jika journal tidak dapat dibaca saat startup, panel Pulihkan journal tetap tersedia di luar halaman utama. Pilih backup yang valid lalu konfirmasi penggantian; journal rusak tidak ditimpa sebelum validasi berhasil. Jika penyimpanan diblokir oleh browser, izinkan terlebih dahulu dan muat ulang.
+Data lama yang masih valid secara struktur tetap dibuka meskipun tanggalnya menjadi masa depan setelah pindah zona waktu atau lampirannya tidak cocok dengan aturan signature baru. Panel perhatian menampilkan catatan yang perlu diperbaiki. Tidak ada baris/lampiran yang otomatis dihapus; pengecualian hanya berlaku untuk tanggal dan lampiran lama yang persis tidak berubah. Tanggal/lampiran baru atau yang diubah, serta impor normal, tetap diperiksa ketat. Ringkasan masih mengikuti catatan lama sampai diperbaiki. Lampiran yang tidak cocok signature tidak dapat diunduh sebagai dokumen normal.
+
+Aksi Unduh salinan mentah tersedia pada panel perhatian, pengaturan, serta kegagalan startup. File `propfolio-recovery-*.json` berformat `PropfolioRecovery` dan menyimpan seluruh record asli beserta revisinya. Salinan ini untuk penyelamatan/perbaikan data; tidak dianggap backup normal dan tidak dapat langsung diimpor. Simpan file aslinya, lalu perbaiki data dalam aplikasi sebelum membuat backup normal. Jika record rusak secara struktur, salinan mentah tetap dapat diselamatkan untuk perbaikan manual; impor backup valid tetap meminta konfirmasi penggantian. Jika penyimpanan diblokir oleh browser, izinkan terlebih dahulu dan muat ulang.
 
 Mode contoh hanya pratinjau dengan firm dan transaksi fiktif. Contoh tidak ditulis ke journal. Keluar mode contoh atau reload untuk kembali ke data pribadi. Edit dinonaktifkan di mode contoh.
 
@@ -68,7 +70,7 @@ Pada mode lokal, server hanya mendengarkan `127.0.0.1`, sehingga dashboard tidak
 
 ## GitHub Pages
 
-Deployment memakai workflow `.github/workflows/pages.yml` dari branch `main`. Tes unit dan lima suite browser harus lulus sebelum job deploy berjalan. Artefak hanya berisi delapan aset aplikasi dan `.nojekyll`; source pengembang, tes, cache, dan backup tidak ikut dipublikasikan. Tidak ada langkah bundling aplikasi. GitHub Pages mengirimkan file antarmuka ke browser; akun, transaksi, dan lampiran journal tetap disimpan di IndexedDB browser.
+Deployment memakai workflow `.github/workflows/pages.yml` dari branch `main`. Tes unit dan delapan suite pada Chromium, Firefox, dan Playwright WebKit harus lulus sebelum job deploy berjalan. Pull request ke `main` juga menjalankan pengujian tanpa deployment. Artefak hanya berisi delapan aset aplikasi dan `.nojekyll`; source pengembang, tes, cache, dan backup tidak ikut dipublikasikan. Tidak ada langkah bundling aplikasi. GitHub Pages mengirimkan file antarmuka ke browser; akun, transaksi, dan lampiran journal tetap disimpan di IndexedDB browser.
 
 Alamat Pages dan `127.0.0.1` mempunyai penyimpanan terpisah. Untuk memindahkan journal, unduh backup dari alamat lama lalu pulihkan di alamat baru. Pemulihan mengganti journal tujuan setelah konfirmasi. Tidak ada sinkronisasi otomatis antaralamat atau perangkat.
 
@@ -81,13 +83,19 @@ Dari folder proyek, siapkan dependency tes dalam virtual environment (terverifik
     python3.13 -m venv .venv
     .venv/bin/python -m pip --cache-dir .cache/pip install -r requirements-dev.txt
     export PLAYWRIGHT_BROWSERS_PATH="$PWD/.cache/ms-playwright"
-    .venv/bin/python -m playwright install chromium
+    .venv/bin/python -m playwright install chromium firefox webkit
 
 Jalankan dari folder proyek:
 
     node --test tests/core.test.cjs
     .venv/bin/python tests/run_browser.py
+    JOURNAL_BROWSER=firefox .venv/bin/python tests/run_browser.py
+    JOURNAL_BROWSER=webkit .venv/bin/python tests/run_browser.py
 
-Runner browser membuka server sendiri pada `127.0.0.1:8787`, menjalankan `e2e.py`, `edge.py`, `layout.py`, `reliability.py`, dan `startup.py`, lalu menghentikan server. Jika port sedang dipakai, runner berhenti tanpa menyentuh proses lama. Tutup server aplikasi terlebih dahulu sebelum menjalankan runner.
+Runner browser membuka server sendiri pada `127.0.0.1:8787`, menjalankan `e2e.py`, `edge.py`, `layout.py`, `reliability.py`, `startup.py`, `sync.py`, `legacy.py`, dan `accessibility.py`, lalu menghentikan server. Jika port sedang dipakai, runner berhenti tanpa menyentuh proses lama. Tutup server aplikasi terlebih dahulu sebelum menjalankan runner.
 
-Tes browser memakai Python Playwright dengan Chromium serta konteks browser terisolasi. Fixture merupakan data fiktif dan tidak mengubah browser harian pengguna. Screenshot dan laporan tes tersimpan di `tests/output/`. Virtual environment, cache browser, dan hasil pengujian dikecualikan dari Git. Lihat `QA.md` untuk hasil dan batas pengujian.
+Tes browser memakai Python Playwright serta konteks browser terisolasi. Jalankan engine secara berurutan karena runner memakai port yang sama. Playwright WebKit bukan sertifikasi Safari asli. Log per-suite dan laporan menyebut engine; CI mengunggah output diagnostik selama tujuh hari, termasuk ketika tes gagal. Fixture merupakan data fiktif dan tidak mengubah browser harian pengguna. Screenshot dan laporan tes tersimpan di `tests/output/`. Virtual environment, cache browser, dan hasil pengujian dikecualikan dari Git. Lihat `QA.md` untuk hasil dan batas pengujian.
+
+## Operasional dan keputusan pemilik
+
+Lihat `OPERATIONS.md` untuk required check branch, diagnostik CI, prosedur origin khusus, dan pemeriksaan manual aksesibilitas/perangkat. Lisensi publik belum ditetapkan; file LICENSE akan ditambahkan setelah pemilik memilih lisensi. Domain khusus belum dikonfigurasi karena nama domain dan pengelolaan DNS belum diberikan.

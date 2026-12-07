@@ -80,21 +80,25 @@
       return { key, date: d, cost, received, net: received - cost };
     });
   }
-  function validateData(input) {
+  const BACKUP_SIZE_ERROR = 'Backup lengkap melebihi batas 100 MiB. Kurangi lampiran besar agar journal tetap dapat dipulihkan; perubahan belum disimpan.';
+  function checkData(input, onPolicyIssue = issue => { throw new Error(`Backup tidak valid: ${issue.message}`); }) {
     function insist(test, message) { if (!test) throw new Error(`Backup tidak valid: ${message}`); }
-    insist(input && typeof input === 'object' && input.version === 1, 'versi tidak didukung.');
+    insist(input && typeof input === 'object', 'versi tidak didukung.');
+    insist(input.recovery !== true && input.format !== 'PropfolioRecovery', 'salinan pemulihan mentah perlu diperbaiki menjadi backup valid sebelum diimpor.');
+    insist(input.version === 1, 'versi tidak didukung.');
     for (const key of ['accounts', 'costs', 'payouts']) insist(Array.isArray(input[key]) && input[key].length <= 20000, `daftar ${key} tidak valid atau terlalu besar.`);
     const ids = new Set();
     const accountIds = new Set();
     const today = todayIso();
     const text = (v, max = 200) => typeof v === 'string' && v.length <= max;
     const cents = v => Number.isSafeInteger(v) && v >= 0 && v <= 99999999999;
-    function checkBase(row) {
+    function checkBase(row, collection) {
+      const issue = (field, code, message) => onPolicyIssue({ collection, id: row.id, field, code, message }, row);
       insist(row && typeof row === 'object', 'baris harus berupa objek.');
       insist(typeof row.id === 'string' && /^[a-zA-Z0-9_-]{1,80}$/.test(row.id) && !ids.has(row.id), 'ID kosong, duplikat, atau tidak aman.');
       ids.add(row.id);
       insist(validDate(row.date), 'tanggal tidak valid.');
-      insist(row.date <= today, 'tanggal tidak boleh melewati hari ini.');
+      if (row.date > today) issue('date', 'future-date', 'tanggal tidak boleh melewati hari ini.');
       insist(row.note === undefined || text(row.note, 10000), 'catatan terlalu panjang.');
       if (row.receipt != null) {
         const r = row.receipt;
@@ -109,11 +113,11 @@
           : r.type === 'image/jpeg' ? decoded.startsWith('\xff\xd8\xff')
             : r.type === 'image/webp' ? decoded.startsWith('RIFF') && decoded.slice(8, 12) === 'WEBP'
               : decoded.startsWith('%PDF-');
-        insist(matches, 'isi bukti tidak sesuai jenis file. Gunakan PNG, JPG, WebP, atau PDF asli.');
+        if (!matches) issue('receipt', 'receipt-signature', 'isi bukti tidak sesuai jenis file. Gunakan PNG, JPG, WebP, atau PDF asli.');
       }
     }
     for (const a of input.accounts) {
-      checkBase(a);
+      checkBase(a, 'accounts');
       insist(text(a.firm, 100) && a.firm.trim() && text(a.name, 100) && a.name.trim(), 'nama firm atau akun kosong.');
       insist(cents(a.sizeCents) && cents(a.priceCents), 'nilai akun atau biaya tidak valid.');
       insist(ACCOUNT_STATUSES.includes(a.status), 'status akun tidak dikenal.');
@@ -121,21 +125,60 @@
       accountIds.add(a.id);
     }
     for (const c of input.costs) {
-      checkBase(c);
+      checkBase(c, 'costs');
       insist(accountIds.has(c.accountId), 'biaya tidak memiliki akun.');
       insist(cents(c.amountCents) && c.amountCents > 0 && text(c.label, 120) && c.label.trim(), 'biaya tambahan tidak valid.');
     }
     for (const p of input.payouts) {
-      checkBase(p);
+      checkBase(p, 'payouts');
       insist(accountIds.has(p.accountId), 'payout tidak memiliki akun.');
       insist(cents(p.amountCents) && p.amountCents > 0 && PAYOUT_STATUSES.includes(p.status), 'payout tidak valid.');
     }
-    return JSON.parse(JSON.stringify({ version: 1, accounts: input.accounts, costs: input.costs, payouts: input.payouts }));
+    return input;
+  }
+  const dataShape = input => ({ version: 1, accounts: input.accounts, costs: input.costs, payouts: input.payouts });
+  function validateData(input) {
+    checkData(input);
+    return JSON.parse(JSON.stringify(dataShape(input)));
+  }
+  function validateStoredData(input) {
+    checkData(input, () => {});
+    return JSON.parse(JSON.stringify(dataShape(input)));
+  }
+  function validationIssues(input) {
+    const issues = [];
+    checkData(input, issue => issues.push(issue));
+    return issues;
+  }
+  function backupJson(data, exportedAt = new Date().toISOString()) {
+    return JSON.stringify({ ...data, app: 'Propfolio', currency: 'USD', exportedAt }, null, 2);
+  }
+  function backupBytes(data) { return new Blob([backupJson(data)]).size; }
+  function validateUpdate(input, previous) {
+    let previousValid = false;
+    try { checkData(previous, () => {}); previousValid = true; } catch (_) { /* Pemulihan data rusak tetap wajib memenuhi semua aturan input baru. */ }
+    const previousRows = new Map();
+    if (previousValid) for (const collection of ['accounts', 'costs', 'payouts']) {
+      for (const row of previous[collection]) previousRows.set(`${collection}:${row.id}`, row);
+    }
+    checkData(input, (issue, after) => {
+      const before = previousRows.get(`${issue.collection}:${issue.id}`);
+      const unchanged = before && (issue.field === 'date' ? before.date === after.date : JSON.stringify(before.receipt) === JSON.stringify(after.receipt));
+      if (!unchanged) throw new Error(`Backup tidak valid: ${issue.message}`);
+    });
+    const bytes = backupBytes(input);
+    // Journal lama di atas batas hanya boleh mengecil sampai bisa dibuat backup normal.
+    if (bytes > BACKUP_LIMIT && (!previousValid || bytes >= backupBytes(dataShape(previous)))) throw new Error(BACKUP_SIZE_ERROR);
+    return input;
   }
   function serializeBackup(data, exportedAt = new Date().toISOString()) {
-    const json = JSON.stringify({ ...data, app: 'Propfolio', currency: 'USD', exportedAt }, null, 2);
-    if (new Blob([json]).size > BACKUP_LIMIT) throw new Error('Backup lengkap melebihi batas 100 MiB. Kurangi lampiran besar agar journal tetap dapat dipulihkan; perubahan belum disimpan.');
+    checkData(data);
+    const json = backupJson(data, exportedAt);
+    if (new Blob([json]).size > BACKUP_LIMIT) throw new Error(BACKUP_SIZE_ERROR);
     return json;
+  }
+  function serializeRaw(record, exportedAt = new Date().toISOString()) {
+    return JSON.stringify({ app: 'Propfolio', format: 'PropfolioRecovery', recovery: true, exportedAt, record: record ?? null }, null, 2);
   }
   function receiptFilename(receipt) {
     const extension = RECEIPT_EXTENSIONS[receipt?.type];
@@ -150,5 +193,5 @@
   function escapeHtml(value) {
     return String(value ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
   }
-  return { ACCOUNT_STATUSES, PAYOUT_STATUSES, RECEIPT_LIMIT, BACKUP_LIMIT, todayIso, moneyToCents, validDate, emptyData, accountSummaries, accountStats, totals, transactions, monthly, validateData, serializeBackup, receiptFilename, escapeHtml };
+  return { ACCOUNT_STATUSES, PAYOUT_STATUSES, RECEIPT_LIMIT, BACKUP_LIMIT, todayIso, moneyToCents, validDate, emptyData, accountSummaries, accountStats, totals, transactions, monthly, validateData, validateStoredData, validationIssues, validateUpdate, backupBytes, serializeBackup, serializeRaw, receiptFilename, escapeHtml };
 });

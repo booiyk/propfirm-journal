@@ -6,6 +6,7 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 from playwright.sync_api import sync_playwright, expect
+from browser_support import KEYBOARD_TAB, launch_browser
 
 ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / 'tests' / 'output'
@@ -269,7 +270,7 @@ def keyboard_visibility(page):
     inspected = 0
     failures = []
     for index in range(80):
-        page.keyboard.press('Tab')
+        page.keyboard.press(KEYBOARD_TAB)
         page.evaluate('() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))')
         focus = page.evaluate('''() => {
           const el = document.activeElement;
@@ -385,7 +386,7 @@ def run_case(browser, name, callback, viewport=None):
 
 
 with sync_playwright() as playwright:
-    browser = playwright.chromium.launch()
+    browser = launch_browser(playwright)
     try:
         for name, callback in [
             ('corrupt-recovery', corrupt_recovery),

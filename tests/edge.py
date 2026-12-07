@@ -3,11 +3,12 @@ import json
 from datetime import date, timedelta
 from pathlib import Path
 from playwright.sync_api import sync_playwright, expect
+from browser_support import launch_browser
 
 OUT=Path(__file__).resolve().parent/'output'
 results=[]
 with sync_playwright() as p:
-    browser=p.chromium.launch()
+    browser=launch_browser(p)
     page=browser.new_page(viewport={'width':1280,'height':900})
     page.goto('http://127.0.0.1:8787/')
     expect(page.locator('#app-content')).to_be_visible()

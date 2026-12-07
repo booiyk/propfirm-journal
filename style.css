@@ -419,3 +419,9 @@ input::file-selector-button { margin-right: var(--space-3); padding: 6px 9px; bo
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
 }
+
+.maintenance-notice { padding: var(--space-5); margin-bottom: var(--space-5); }
+.maintenance-notice > p { max-width: 75ch; color: var(--text-soft); }
+.maintenance-list { display: grid; gap: var(--space-3); padding-left: var(--space-5); }
+.maintenance-list li { padding-left: var(--space-1); overflow-wrap: anywhere; }
+.maintenance-list li .btn { margin: var(--space-2) 0 var(--space-2) var(--space-2); }

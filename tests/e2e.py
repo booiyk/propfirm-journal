@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 from urllib.parse import urlparse
 from playwright.sync_api import sync_playwright, expect
+from browser_support import BROWSER_NAME, launch_browser
 
 ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / 'tests' / 'output'
@@ -47,8 +48,41 @@ def go(page, target):
     expect(page.locator(f'#page-{target}')).to_be_visible()
 
 
+def chart_month_keyboard(page):
+    if BROWSER_NAME not in ('chromium', 'firefox'):
+        return
+    month = page.locator('#chart-month')
+    original = month.element_handle()
+    month.focus()
+    if BROWSER_NAME == 'chromium':
+        month.press('ArrowLeft')
+        month.press('ArrowRight')
+        characters = '2026'
+    else:
+        assert month.evaluate('(el) => el.type') == 'text'
+        month.fill('')
+        characters = '2026-12'
+    for character in characters:
+        page.keyboard.type(character)
+        assert original.evaluate('(el) => el.isConnected && el === document.getElementById("chart-month")')
+    month.dispatch_event('change')
+    assert original.evaluate('(el) => el.isConnected && el === document.getElementById("chart-month")')
+    expect(month).to_be_focused()
+    expect(month).to_have_value('2026-12')
+    rows = page.locator('#page-analytics table tbody tr')
+    expect(rows).to_have_count(12)
+    data = page.evaluate('() => JournalStore.read()')['data']
+    cost = sum(row['priceCents'] for row in data['accounts'] if row['date'].startswith('2026-12'))
+    cost += sum(row['amountCents'] for row in data['costs'] if row['date'].startswith('2026-12'))
+    received = sum(row['amountCents'] for row in data['payouts'] if row['date'].startswith('2026-12') and row['status'] == 'received')
+    amounts = page.evaluate('values => values.map(JournalView.money)', [cost, received, received - cost])
+    expect(rows.first.locator('td')).to_have_text(['Desember 2026', *amounts])
+    original.dispose()
+    passed(f'{BROWSER_NAME}: month keyboard editing preserves its input and updates the exact monthly table')
+
+
 with sync_playwright() as p:
-    browser = p.chromium.launch()
+    browser = launch_browser(p)
     context = browser.new_context(viewport={'width': 1440, 'height': 1000}, accept_downloads=True)
     page = context.new_page()
     page.on('pageerror', lambda err: errors.append(str(err)))
@@ -228,6 +262,7 @@ with sync_playwright() as p:
         page.locator('#chart-month').fill('2025-12')
         expect(page.locator('#page-analytics table tbody tr').first).to_contain_text('Desember 2025')
         passed('Analytics supports 12 months and historical end month')
+        chart_month_keyboard(page)
 
         for width in [390, 768, 1440]:
             page.set_viewport_size({'width':width,'height':900})
@@ -256,7 +291,7 @@ with sync_playwright() as p:
         assert not errors, errors
         assert not external, external
         passed('No browser JavaScript errors; no external network requests')
-        report={'status':'passed','checks':checks,'count':len(checks),'browser':'Chromium','console_errors':errors,'external_requests':external}
+        report={'status':'passed','checks':checks,'count':len(checks),'browser':BROWSER_NAME,'console_errors':errors,'external_requests':external}
         (OUT/'e2e-result.json').write_text(json.dumps(report,indent=2))
         print(json.dumps(report,indent=2))
     except Exception:

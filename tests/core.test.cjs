@@ -896,13 +896,221 @@ test('save keeps revision reads consistent at the safe-integer boundary and reje
   assert.equal((await fixture.store.read()).revision, next.revision);
 });
 
-test('sixteen maximum-size receipts are rejected for export and before a storage transaction opens', async () => {
+test('sixteen maximum-size receipts are rejected for export and cannot grow a normal journal', async () => {
   const file = sizedReceipt(Ledger.RECEIPT_LIMIT);
   const input = data({ accounts: Array.from({ length: 16 }, (_, i) => account({ id: `large-${i}`, receipt: file })) });
   assert.throws(() => Ledger.serializeBackup(input), /Backup lengkap melebihi batas 100 MiB/);
   const fixture = journalStoreFixture({ data: Ledger.emptyData(), revision: 5 });
   await assert.rejects(fixture.store.save(input, 5), /Backup lengkap melebihi batas 100 MiB/);
-  assert.equal(fixture.opens(), 0);
+  assert.equal(fixture.opens(), 1);
   assert.equal(fixture.current().revision, 5);
   assert.equal(fixture.current().data.accounts.length, 0);
+});
+
+
+function legacyBackup() {
+  const input = validBackup();
+  input.accounts[0].date = '9999-01-01';
+  input.accounts[0].receipt = receipt({ data: `data:application/pdf;base64,${Buffer.from('Legacy accepted bytes').toString('base64')}` });
+  input.costs[0].date = '9999-01-02';
+  input.costs[0].receipt = receipt({ ...input.accounts[0].receipt, name: 'legacy-cost.pdf' });
+  input.payouts[0].date = '9999-01-03';
+  input.payouts[0].receipt = receipt({ ...input.accounts[0].receipt, name: 'legacy-payout.pdf' });
+  return input;
+}
+
+test('stored validation preserves every legacy record and receipt while reporting all policy issues', async () => {
+  const input = legacyBackup();
+  const unchanged = structuredClone(input);
+  const snapshot = await journalStoreFixture({ data: input, revision: 7, savedAt: '2026-12-07T00:00:00.000Z' }).store.read();
+  assert.deepEqual(snapshot.data, input);
+  assert.deepEqual(input, unchanged);
+  assert.equal(snapshot.revision, 7);
+  assert.equal(snapshot.savedAt, '2026-12-07T00:00:00.000Z');
+  assert.equal(snapshot.backupBytes, Ledger.backupBytes(input));
+  assert.deepEqual(snapshot.issues.map(({ collection, id, field, code }) => ({ collection, id, field, code })), [
+    { collection: 'accounts', id: 'acct-import', field: 'date', code: 'future-date' },
+    { collection: 'accounts', id: 'acct-import', field: 'receipt', code: 'receipt-signature' },
+    { collection: 'costs', id: 'cost-import', field: 'date', code: 'future-date' },
+    { collection: 'costs', id: 'cost-import', field: 'receipt', code: 'receipt-signature' },
+    { collection: 'payouts', id: 'payout-import', field: 'date', code: 'future-date' },
+    { collection: 'payouts', id: 'payout-import', field: 'receipt', code: 'receipt-signature' },
+  ]);
+  assert.ok(snapshot.issues.every(issue => typeof issue.message === 'string' && issue.message.length > 0));
+  assert.throws(() => Ledger.validateData(input), /tanggal tidak boleh melewati hari ini/);
+  assert.throws(() => Ledger.serializeBackup(input), /tanggal tidak boleh melewati hari ini/);
+});
+
+test('stored compatibility still rejects corrupt structure, invalid dates, and broken receipt encoding', () => {
+  for (const mutate of [
+    input => { input.costs[0].accountId = 'missing'; },
+    input => { input.accounts[0].date = '2024-02-30'; },
+    input => { input.accounts[0].receipt.data = 'data:application/pdf;base64,A='; },
+    input => { input.accounts[0].receipt.type = 'text/html'; },
+    input => { input.accounts[0].receipt = sizedReceipt(Ledger.RECEIPT_LIMIT + 1); },
+  ]) {
+    const input = validBackup();
+    mutate(input);
+    assert.throws(() => Ledger.validateStoredData(input), /Backup tidak valid/);
+    assert.throws(() => Ledger.validationIssues(input), /Backup tidak valid/);
+  }
+});
+
+test('legacy rows can be repaired one at a time without altering any other issue or attachment', async () => {
+  const input = legacyBackup();
+  const fixture = journalStoreFixture({ data: input, revision: 7 });
+  const next = structuredClone(input);
+  next.accounts[0].date = '2024-01-05';
+  next.accounts[0].receipt = receipt();
+  const saved = await fixture.store.save(next, 7);
+  assert.equal(saved.revision, 8);
+  assert.deepEqual(fixture.current().data, next);
+  assert.deepEqual(fixture.current().data.costs, input.costs);
+  assert.deepEqual(fixture.current().data.payouts, input.payouts);
+  const snapshot = await fixture.store.read();
+  assert.equal(snapshot.issues.length, 4);
+  assert.ok(snapshot.issues.every(issue => issue.collection !== 'accounts'));
+  const edited = structuredClone(next);
+  edited.costs[0].note = 'Other fields remain editable during maintenance.';
+  await fixture.store.save(edited, 8);
+  assert.deepEqual(fixture.current().data.costs[0].receipt, input.costs[0].receipt);
+  assert.equal(fixture.current().data.costs[0].date, input.costs[0].date);
+});
+
+test('safe update rejects new or changed legacy-policy violations in every collection', async () => {
+  const previous = legacyBackup();
+  for (const collection of ['accounts', 'costs', 'payouts']) {
+    for (const mutate of [
+      row => { row.date = '9999-02-01'; },
+      row => { row.receipt.name = 'renamed-legacy.pdf'; },
+      row => { row.receipt.data = `data:application/pdf;base64,${Buffer.from('Different invalid bytes').toString('base64')}`; },
+    ]) {
+      const next = structuredClone(previous);
+      mutate(next[collection][0]);
+      const fixture = journalStoreFixture({ data: previous, revision: 7 });
+      await assert.rejects(fixture.store.save(next, 7), /tanggal tidak boleh melewati hari ini|isi bukti tidak sesuai jenis file/);
+      assert.deepEqual(fixture.current().data, previous);
+      assert.equal(fixture.current().revision, 7);
+    }
+    const next = structuredClone(previous);
+    next[collection].push({ ...structuredClone(next[collection][0]), id: `new-${collection}` });
+    const fixture = journalStoreFixture({ data: previous, revision: 7 });
+    await assert.rejects(fixture.store.save(next, 7), /tanggal tidak boleh melewati hari ini/);
+    assert.deepEqual(fixture.current().data, previous);
+    next[collection][1].date = '2024-01-01';
+    await assert.rejects(fixture.store.save(next, 7), /isi bukti tidak sesuai jenis file/);
+    assert.equal(fixture.current().revision, 7);
+  }
+});
+
+test('legacy policy allowances cannot transfer receipts to a different row or collection', () => {
+  const previous = legacyBackup();
+  const next = structuredClone(previous);
+  next.accounts.push(account({ id: 'other-account', receipt: previous.accounts[0].receipt }));
+  assert.throws(() => Ledger.validateUpdate(next, previous), /isi bukti tidak sesuai jenis file/);
+  const moved = data({
+    accounts: [account()],
+    costs: [cost({ id: previous.accounts[0].id, receipt: previous.accounts[0].receipt })],
+  });
+  assert.throws(() => Ledger.validateUpdate(moved, previous), /isi bukti tidak sesuai jenis file/);
+});
+
+test('legacy update checks use the current atomic snapshot and retain stale-revision conflicts', async () => {
+  const initial = legacyBackup();
+  const fixture = journalStoreFixture({ data: initial, revision: 7 });
+  const repaired = structuredClone(initial);
+  repaired.accounts[0].date = '2024-01-05';
+  repaired.accounts[0].receipt = receipt();
+  await fixture.store.save(repaired, 7);
+  await assert.rejects(fixture.store.save(initial, 7), /Data berubah di tab lain/);
+  await assert.rejects(fixture.store.save(initial, 8), /tanggal tidak boleh melewati hari ini/);
+  assert.equal(fixture.current().revision, 8);
+  assert.deepEqual(fixture.current().data, repaired);
+});
+
+test('a previously valid local date remains readable and editable after timezone rollback', () => {
+  const { execFileSync } = require('node:child_process');
+  const script = `
+    const NativeDate = Date;
+    global.Date = class extends NativeDate { constructor(...args) { super(...(args.length ? args : ['2026-12-07T08:00:00.000Z'])); } };
+    const Ledger = require('./core.js');
+    const input = ${JSON.stringify(data({ accounts: [account({ date: '2026-12-07' })] }))};
+    let strictAccepted = true;
+    try { Ledger.validateData(input); } catch (_) { strictAccepted = false; }
+    const edited = structuredClone(input);
+    edited.accounts[0].note = 'Edited after timezone change';
+    Ledger.validateUpdate(edited, input);
+    process.stdout.write(JSON.stringify({ today: Ledger.todayIso(), strictAccepted, stored: Ledger.validateStoredData(input), issues: Ledger.validationIssues(input) }));
+  `;
+  const run = zone => JSON.parse(execFileSync(process.execPath, ['-e', script], { cwd: require('node:path').join(__dirname, '..'), env: { TZ: zone }, encoding: 'utf8' }));
+  const before = run('Asia/Jakarta');
+  const after = run('Pacific/Honolulu');
+  assert.equal(before.today, '2026-12-07');
+  assert.equal(before.strictAccepted, true);
+  assert.equal(before.issues.length, 0);
+  assert.equal(after.today, '2026-12-06');
+  assert.equal(after.strictAccepted, false);
+  assert.equal(after.issues[0].code, 'future-date');
+  assert.deepEqual(after.stored, before.stored);
+});
+
+test('raw recovery serialization preserves the entire invalid record and is rejected as a normal import', async () => {
+  const record = { data: { version: 1, accounts: 'broken', costs: [], payouts: [], custom: 'preserve me' }, revision: 7, savedAt: '2026-12-07T00:00:00.000Z', extraMetadata: { keep: true } };
+  const fixture = journalStoreFixture(record);
+  const rawRecord = await fixture.store.readRaw();
+  assert.deepEqual(rawRecord, record);
+  const exportedAt = '2026-12-07T08:00:00.000Z';
+  const parsed = JSON.parse(Ledger.serializeRaw(rawRecord, exportedAt));
+  assert.deepEqual(parsed.record, record);
+  assert.equal(parsed.recovery, true);
+  assert.equal(parsed.format, 'PropfolioRecovery');
+  assert.equal(parsed.exportedAt, exportedAt);
+  assert.throws(() => Ledger.validateData(parsed), /salinan pemulihan mentah/);
+  assert.throws(() => Ledger.serializeBackup(parsed), /salinan pemulihan mentah/);
+  assert.deepEqual(fixture.current(), record);
+});
+
+test('invalid stored structure cannot grant any legacy policy or oversized update allowance', async () => {
+  const record = { data: { ...legacyBackup(), costs: 'broken' }, revision: 7 };
+  const fixture = journalStoreFixture(record);
+  await assert.rejects(fixture.store.save(legacyBackup(), 7), /tanggal tidak boleh melewati hari ini/);
+  assert.deepEqual(fixture.current(), record);
+  const saved = await fixture.store.save(validBackup(), 7);
+  assert.equal(saved.revision, 8);
+  assert.deepEqual(fixture.current().data, validBackup());
+});
+
+test('legacy oversized journals allow strictly shrinking saves until normal backup becomes possible', async () => {
+  const file = sizedReceipt(Ledger.RECEIPT_LIMIT);
+  const input = data({ accounts: Array.from({ length: 17 }, (_, i) => account({ id: `large-${i}`, receipt: file })) });
+  const fixture = journalStoreFixture({ data: input, revision: 7 });
+  const beforeBytes = Ledger.backupBytes(input);
+  assert.ok(beforeBytes > Ledger.BACKUP_LIMIT);
+  assert.equal((await fixture.store.read()).backupBytes, beforeBytes);
+  assert.deepEqual(JSON.parse(Ledger.serializeRaw(await fixture.store.readRaw())).record.data, input);
+  const next = { ...input, accounts: input.accounts.map((row, index) => index === 0 ? { ...row, receipt: null } : row) };
+  const nextBytes = Ledger.backupBytes(next);
+  assert.ok(nextBytes > Ledger.BACKUP_LIMIT && nextBytes < beforeBytes);
+  await assert.rejects(fixture.store.save(next, 6), /Data berubah di tab lain/);
+  assert.equal(fixture.current().revision, 7);
+  const saved = await fixture.store.save(next, 7);
+  assert.equal(saved.revision, 8);
+  assert.equal(Ledger.backupBytes(fixture.current().data), nextBytes);
+  assert.deepEqual(fixture.current().data, next);
+  assert.throws(() => Ledger.serializeBackup(next), /Backup lengkap melebihi batas 100 MiB/);
+  await assert.rejects(fixture.store.save(next, 8), /Backup lengkap melebihi batas 100 MiB/);
+  const growth = { ...next, accounts: next.accounts.map((row, index) => index === 0 ? { ...row, note: 'New content would grow the still oversized journal.' } : row) };
+  await assert.rejects(fixture.store.save(growth, 8), /Backup lengkap melebihi batas 100 MiB/);
+  await assert.rejects(fixture.store.save(input, 8), /Backup lengkap melebihi batas 100 MiB/);
+  assert.equal(fixture.current().revision, 8);
+  assert.equal(Ledger.backupBytes(fixture.current().data), nextBytes);
+  const smaller = { ...next, accounts: next.accounts.map((row, index) => index === 1 ? { ...row, receipt: null } : row) };
+  assert.ok(Ledger.backupBytes(smaller) > Ledger.BACKUP_LIMIT);
+  await fixture.store.save(smaller, 8);
+  const final = { ...smaller, accounts: smaller.accounts.map((row, index) => index === 2 ? { ...row, receipt: null } : row) };
+  assert.ok(Ledger.backupBytes(final) < Ledger.BACKUP_LIMIT);
+  await fixture.store.save(final, 9);
+  assert.equal(fixture.current().revision, 10);
+  const backup = Ledger.serializeBackup(fixture.current().data);
+  assert.deepEqual(Ledger.validateData(JSON.parse(backup)), final);
 });
