@@ -1,0 +1,9 @@
+.DS_Store
+.env*
+!.env.example
+!.env.sample
+*.pem
+*.key
+__pycache__/
+*.py[cod]
+tests/output/
