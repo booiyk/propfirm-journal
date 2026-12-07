@@ -177,7 +177,6 @@
   });
   document.addEventListener('change',event=>{
     const el=event.target;
-    if(el.id==='mobile-nav')return nav(el.value);
     if(el.dataset.filter){const key=el.dataset.filter;if(key in state.filters)state.filters[key]=el.value;else if(key==='monthCount')state.monthCount=Number(el.value);else if(key==='chartMonth'){if(!/^\d{4}-\d{2}$/.test(el.value))return;state.chartMonth=el.value;}else if(key==='scope')state.scope=el.value;render();}
     if(el.dataset.activity){state.activity[el.dataset.activity]=el.value;render();}
   });

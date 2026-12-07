@@ -6,4 +6,6 @@
 *.key
 __pycache__/
 *.py[cod]
+.venv/
+.cache/
 tests/output/

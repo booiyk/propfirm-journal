@@ -58,11 +58,33 @@ Perubahan bersamaan dari tab lain dilindungi nomor revisi. Jika muncul pesan kon
 
 ## Privasi
 
-Server hanya mendengarkan `127.0.0.1`, sehingga dashboard tidak dibagikan ke jaringan atau internet. Tidak ada telemetri, font online, koneksi API trading, atau data yang dikirim ke layanan eksternal. File backup berisi data dan bukti pembayaran tanpa enkripsi; perlakukan sebagai dokumen pribadi.
+Pada mode lokal, server hanya mendengarkan `127.0.0.1`, sehingga dashboard tidak dibagikan ke jaringan. Tidak ada telemetri, font online, koneksi API trading, atau pengiriman data journal ke layanan eksternal. File backup berisi data dan bukti pembayaran tanpa enkripsi; perlakukan sebagai dokumen pribadi.
+
+## GitHub Pages
+
+Aplikasi dapat disajikan sebagai situs statis dari root branch `main`, tanpa langkah build. File `.nojekyll` mempertahankan penyajian aset apa adanya. GitHub Pages mengirimkan file antarmuka ke browser; akun, transaksi, dan lampiran journal tetap disimpan di IndexedDB browser.
+
+Alamat Pages dan `127.0.0.1` mempunyai penyimpanan terpisah. Untuk memindahkan journal, unduh backup dari alamat lama lalu pulihkan di alamat baru. Pemulihan mengganti journal tujuan setelah konfirmasi. Tidak ada sinkronisasi otomatis antaralamat atau perangkat.
 
 ## Pengujian pengembang
 
-    node --test tests/core.test.cjs
-    python3 tests/e2e.py
+Dari folder proyek, siapkan dependency tes dalam virtual environment (terverifikasi dengan Python 3.13):
 
-Tes browser memakai Python Playwright dengan Chromium serta konteks browser terisolasi. Fixture merupakan data fiktif dan tidak mengubah browser harian pengguna. Screenshot dan laporan tes tersimpan di `tests/output/`. Lihat `QA.md` untuk hasil dan batas pengujian.
+    python3.13 -m venv .venv
+    .venv/bin/python -m pip --cache-dir .cache/pip install -r requirements-dev.txt
+    export PLAYWRIGHT_BROWSERS_PATH="$PWD/.cache/ms-playwright"
+    .venv/bin/python -m playwright install chromium
+
+Jalankan server di terminal terpisah:
+
+    .venv/bin/python serve.py
+
+Di terminal pengujian, gunakan folder proyek yang sama:
+
+    export PLAYWRIGHT_BROWSERS_PATH="$PWD/.cache/ms-playwright"
+    node --test tests/core.test.cjs
+    .venv/bin/python tests/e2e.py
+    .venv/bin/python tests/edge.py
+    .venv/bin/python tests/layout.py
+
+Tes browser memakai Python Playwright dengan Chromium serta konteks browser terisolasi. Fixture merupakan data fiktif dan tidak mengubah browser harian pengguna. Screenshot dan laporan tes tersimpan di `tests/output/`. Virtual environment, cache browser, dan hasil pengujian dikecualikan dari Git. Hentikan server dengan Ctrl+C setelah pengujian. Lihat `QA.md` untuk hasil dan batas pengujian.

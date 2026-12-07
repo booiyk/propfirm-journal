@@ -41,7 +41,7 @@ def metric(page, key, value):
 
 def go(page, target):
     if page.viewport_size['width'] < 590:
-        page.locator('#mobile-nav').select_option(target)
+        page.locator(f'#mobile-nav [data-nav="{target}"]').click()
     else:
         page.locator(f'.sidebar [data-nav="{target}"]').click()
     expect(page.locator(f'#page-{target}')).to_be_visible()
