@@ -719,3 +719,190 @@ test('escapeHtml escapes all HTML-sensitive characters and nullish values', () =
   assert.equal(Ledger.escapeHtml(undefined), '');
   assert.equal(Ledger.escapeHtml(0), '0');
 });
+
+test('todayIso follows the local date rather than UTC at midnight', () => {
+  const { readFileSync } = require('node:fs');
+  const { runInNewContext } = require('node:vm');
+  class LocalDate extends Date {
+    constructor(...args) { super(...(args.length ? args : ['2026-12-06T18:30:00Z'])); }
+    getFullYear() { return 2026; }
+    getMonth() { return 11; }
+    getDate() { return 7; }
+  }
+  const context = { module: { exports: {} }, Date: LocalDate };
+  runInNewContext(readFileSync(require.resolve('../core.js'), 'utf8'), context);
+  assert.equal(context.module.exports.todayIso(), '2026-12-07');
+});
+
+test('validateData accepts today and rejects future dates for every row type', () => {
+  const tomorrow = new Date();
+  tomorrow.setDate(tomorrow.getDate() + 1);
+  const future = `${tomorrow.getFullYear()}-${String(tomorrow.getMonth() + 1).padStart(2, '0')}-${String(tomorrow.getDate()).padStart(2, '0')}`;
+  for (const collection of ['accounts', 'costs', 'payouts']) {
+    const input = validBackup();
+    input[collection][0].date = Ledger.todayIso();
+    assert.doesNotThrow(() => Ledger.validateData(input));
+    input[collection][0].date = future;
+    assert.throws(() => Ledger.validateData(input), /tanggal tidak boleh melewati hari ini/);
+  }
+});
+
+test('validateData rejects canonical Base64 whose bytes do not match the claimed MIME', () => {
+  for (const type of ['image/png', 'image/jpeg', 'image/webp', 'application/pdf']) {
+    const payload = Buffer.from(type === 'application/pdf' ? '<html>Fictional fixture</html>' : '%PDF-1.7\n%%EOF').toString('base64');
+    assert.throws(() => Ledger.validateData(data({ accounts: [account({
+      receipt: receipt({ type, data: `data:${type};base64,${payload}` }),
+    })] })), /isi bukti tidak sesuai jenis file/);
+  }
+  const fakeWebp = Buffer.from('RIFFxxxxFAKE').toString('base64');
+  assert.throws(() => Ledger.validateData(data({ accounts: [account({
+    receipt: receipt({ type: 'image/webp', data: `data:image/webp;base64,${fakeWebp}` }),
+  })] })), /isi bukti tidak sesuai jenis file/);
+});
+
+test('receiptFilename removes paths, control characters, unsafe extensions, and reserved names', () => {
+  for (const [name, type, expected] of [
+    ['invoice.pdf', 'application/pdf', 'invoice.pdf'],
+    ['invoice.html', 'application/pdf', 'invoice.pdf'],
+    ['../../invoice.exe', 'image/png', 'invoice.png'],
+    ['C:\\fakepath\\receipt.jpg', 'image/jpeg', 'receipt.jpg'],
+    ['image.jpeg', 'image/jpeg', 'image.jpg'],
+    ['image.png', 'image/webp', 'image.webp'],
+    ['\u202eunsafe\u0000.exe', 'application/pdf', 'unsafe.pdf'],
+    ['CON.pdf', 'application/pdf', '_CON.pdf'],
+    ['...', 'application/pdf', 'bukti.pdf'],
+    ['', 'application/pdf', 'bukti.pdf'],
+  ]) assert.equal(Ledger.receiptFilename({ name, type }), expected);
+  assert.throws(() => Ledger.receiptFilename({ name: 'script.js', type: 'text/javascript' }), /Jenis bukti tidak didukung/);
+  assert.ok(Ledger.receiptFilename({ name: 'a'.repeat(200) + '.exe', type: 'application/pdf' }).length <= 184);
+});
+
+test('accountSummaries returns complete isolated metrics and honors selected IDs', () => {
+  const input = data({
+    accounts: [account(), account({ id: 'free', priceCents: 0 })],
+    costs: [cost()],
+    payouts: [payout({ amountCents: 18000 }), payout({ id: 'pending', status: 'pending', amountCents: 9000 })],
+  });
+  const summaries = Ledger.accountSummaries(input);
+  assert.ok(summaries instanceof Map);
+  assert.deepEqual(summaries.get('acct-a'), { cost: 12000, received: 18000, pending: 9000, net: 6000, roi: 50, remaining: 0, recovered: 100 });
+  assert.deepEqual(summaries.get('free'), { cost: 0, received: 0, pending: 0, net: 0, roi: null, remaining: 0, recovered: 0 });
+  assert.deepEqual([...Ledger.accountSummaries(input, ['acct-a', 'acct-a', 'missing']).keys()], ['acct-a']);
+  assert.equal(Ledger.accountSummaries(input, []).size, 0);
+  summaries.get('acct-a').cost = 1;
+  assert.equal(input.accounts[0].priceCents, 10000);
+  assert.equal(Ledger.accountSummaries(input).get('acct-a').cost, 12000);
+});
+
+test('totals visits transaction relations linearly instead of rescanning for every account', () => {
+  let reads = 0;
+  const track = row => new Proxy(row, { get(target, key) { if (key === 'accountId') reads += 1; return Reflect.get(target, key); } });
+  const input = data({
+    accounts: Array.from({ length: 1000 }, (_, i) => account({ id: `a-${i}`, priceCents: 100 })),
+    costs: Array.from({ length: 1000 }, (_, i) => track(cost({ id: `c-${i}`, accountId: `a-${i}`, amountCents: 10 }))),
+    payouts: Array.from({ length: 1000 }, (_, i) => track(payout({ id: `p-${i}`, accountId: `a-${i}`, amountCents: 220 }))),
+  });
+  assert.deepEqual(Ledger.totals(input), { cost: 110000, received: 220000, pending: 0, net: 110000, breakEven: 1000, count: 1000, roi: 100 });
+  assert.ok(reads <= 4000, `${reads} accountId reads for 2000 transactions`);
+});
+
+test('serializeBackup preserves the export envelope, Unicode, receipts, and pretty JSON round-trip', () => {
+  const input = validBackup();
+  input.accounts[0].name = 'Fiksi 日本 🙂';
+  const exportedAt = '2026-12-07T00:00:00.000Z';
+  const serialized = Ledger.serializeBackup(input, exportedAt);
+  const parsed = JSON.parse(serialized);
+  assert.equal(serialized, JSON.stringify({ ...input, app: 'Propfolio', currency: 'USD', exportedAt }, null, 2));
+  assert.deepEqual(Ledger.validateData(parsed), input);
+  assert.equal(Ledger.BACKUP_LIMIT, 104857600);
+  assert.ok(new Blob([serialized]).size > serialized.length);
+});
+
+function journalStoreFixture(record) {
+  const { readFileSync } = require('node:fs');
+  const { runInNewContext } = require('node:vm');
+  let current = structuredClone(record), opens = 0;
+  const db = {
+    transaction() {
+      let aborted = false, next;
+      const tx = {
+        abort() { aborted = true; queueMicrotask(() => tx.onabort?.()); },
+        objectStore() {
+          return {
+            get() {
+              const request = {};
+              queueMicrotask(() => {
+                request.result = structuredClone(current);
+                request.onsuccess?.();
+                if (!aborted) queueMicrotask(() => {
+                  if (!aborted) { if (next !== undefined) current = next; tx.oncomplete?.(); }
+                });
+              });
+              return request;
+            },
+            put(value) { next = structuredClone(value); return {}; },
+          };
+        },
+      };
+      return tx;
+    },
+  };
+  const context = { window: {}, Ledger, indexedDB: { open() {
+    opens += 1;
+    const request = {};
+    queueMicrotask(() => { request.result = db; request.onsuccess(); });
+    return request;
+  } } };
+  runInNewContext(readFileSync(require.resolve('../storage.js'), 'utf8'), context);
+  return { store: context.window.JournalStore, current: () => current, opens: () => opens };
+}
+
+test('readRevision can recover metadata from invalid data and retains the conflict guard', async () => {
+  const fixture = journalStoreFixture({ data: { version: 1, accounts: 'broken', costs: [], payouts: [] }, revision: 7 });
+  assert.equal(await fixture.store.readRevision(), 7);
+  await assert.rejects(fixture.store.read(), /daftar accounts tidak valid/);
+  await assert.rejects(fixture.store.save(Ledger.emptyData(), 6), /Data berubah di tab lain/);
+  assert.equal(fixture.current().data.accounts, 'broken');
+  const saved = await fixture.store.save(Ledger.emptyData(), 7);
+  assert.equal(saved.revision, 8);
+  assert.equal(await fixture.store.readRevision(), 8);
+  assert.equal((await fixture.store.read()).data.accounts.length, 0);
+});
+
+test('read, readRevision, and save normalize malformed revision metadata consistently', async () => {
+  for (const revision of [undefined, null, '7', -1, 1.5, NaN, Infinity, Number.MAX_SAFE_INTEGER]) {
+    const fixture = journalStoreFixture({ data: Ledger.emptyData(), revision });
+    assert.equal(await fixture.store.readRevision(), 0);
+    assert.equal((await fixture.store.read()).revision, 0);
+    const saved = await fixture.store.save(Ledger.emptyData(), 0);
+    assert.equal(saved.revision, 1);
+    assert.equal(fixture.current().revision, 1);
+  }
+  assert.equal(await journalStoreFixture(undefined).store.readRevision(), 0);
+});
+
+test('save keeps revision reads consistent at the safe-integer boundary and rejects stale writers', async () => {
+  const boundary = Number.MAX_SAFE_INTEGER - 1;
+  const fixture = journalStoreFixture({ data: Ledger.emptyData(), revision: boundary });
+  assert.equal((await fixture.store.read()).revision, boundary);
+  const saved = await fixture.store.save(Ledger.emptyData(), boundary);
+  assert.equal(saved.revision, 0);
+  assert.equal((await fixture.store.read()).revision, saved.revision);
+  assert.equal(await fixture.store.readRevision(), saved.revision);
+  await assert.rejects(fixture.store.save(Ledger.emptyData(), boundary), /Data berubah di tab lain/);
+  assert.equal(fixture.current().revision, saved.revision);
+  const next = await fixture.store.save(Ledger.emptyData(), saved.revision);
+  assert.equal(next.revision, 1);
+  assert.equal((await fixture.store.read()).revision, next.revision);
+});
+
+test('sixteen maximum-size receipts are rejected for export and before a storage transaction opens', async () => {
+  const file = sizedReceipt(Ledger.RECEIPT_LIMIT);
+  const input = data({ accounts: Array.from({ length: 16 }, (_, i) => account({ id: `large-${i}`, receipt: file })) });
+  assert.throws(() => Ledger.serializeBackup(input), /Backup lengkap melebihi batas 100 MiB/);
+  const fixture = journalStoreFixture({ data: Ledger.emptyData(), revision: 5 });
+  await assert.rejects(fixture.store.save(input, 5), /Backup lengkap melebihi batas 100 MiB/);
+  assert.equal(fixture.opens(), 0);
+  assert.equal(fixture.current().revision, 5);
+  assert.equal(fixture.current().data.accounts.length, 0);
+});

@@ -3,6 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
   <meta name="theme-color" content="#0a0a0a">
   <meta name="description" content="Journal lokal pembelian akun prop firm, payout, dan ROI dalam USD.">
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
@@ -38,8 +39,10 @@
       <div class="content-wrap">
         <div class="workspace-bar"><div class="mobile-brand brand"><div class="brand-mark" aria-hidden="true">P.</div><strong>propfolio.</strong></div><span class="workspace-name">Journal pribadi <span class="workspace-divider">/</span> USD</span><span class="currency-tag"><span class="online-dot" aria-hidden="true"></span> Lokal <span class="workspace-divider">·</span> <span id="today-label"></span></span></div>
         <header class="topbar"><div><h1 id="page-title">Ringkasan portofolio</h1><p class="page-intro" id="page-description">Satu tempat untuk biaya challenge, payout, dan hasil investasimu.</p></div><div class="actions"><button class="btn" data-action="payout"><span data-icon="arrow-down"></span>Catat payout</button><button class="btn btn-primary" data-action="account"><span data-icon="plus"></span>Tambah akun</button></div></header>
-        <div id="demo-banner" class="notice demo-notice" hidden><div><strong>MODE CONTOH</strong><span>Angka ilustrasi. Catatan aslimu tetap terpisah.</span></div><button class="btn btn-sm" data-action="demo-exit">Kembali ke data saya</button></div>
+        <div id="demo-banner" class="notice demo-notice" hidden><div><strong>MODE CONTOH · HANYA BACA</strong><span>Angka ilustrasi. Kembali ke data saya untuk mencatat transaksi.</span></div><button class="btn btn-sm" data-action="demo-exit">Kembali ke data saya</button></div>
+        <div id="backup-reminder" class="notice backup-notice" hidden><div><strong>Perubahan belum dibackup</strong><span>Unduh salinan JSON agar journal dapat dipulihkan jika data browser hilang.</span></div><button class="btn btn-sm" data-action="export">Unduh backup</button></div>
         <div id="fatal-error" class="warning-note" role="alert" hidden></div>
+        <section id="recovery-tools" class="panel recovery-tools" aria-labelledby="recovery-title" hidden><h2 id="recovery-title">Pulihkan journal</h2><p>Jika journal tidak dapat dibaca, pilih backup JSON yang valid. Pemulihan mengganti journal lama setelah konfirmasi. Jika penyimpanan browser diblokir, izinkan penyimpanan situs lalu muat ulang halaman.</p><button class="btn btn-primary" data-action="import">Pilih backup JSON</button></section>
         <div id="loading" class="loading" role="status">Membuka journal lokal…</div>
         <div id="app-content" hidden>
           <section id="page-overview" class="page active" aria-label="Ringkasan"></section>

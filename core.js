@@ -8,6 +8,12 @@
   const ACCOUNT_STATUSES = ['challenge', 'funded', 'failed', 'closed'];
   const PAYOUT_STATUSES = ['received', 'pending'];
   const RECEIPT_LIMIT = 5 * 1024 * 1024;
+  const BACKUP_LIMIT = 100 * 1024 * 1024;
+  const RECEIPT_EXTENSIONS = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp', 'application/pdf': 'pdf' };
+  function todayIso() {
+    const d = new Date();
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  }
   function moneyToCents(value) {
     const text = String(value).trim();
     if (!/^\d+(\.\d{1,2})?$/.test(text)) throw new Error('Gunakan nominal USD, misalnya 149.99, maksimal 2 desimal.');
@@ -22,23 +28,38 @@
     return Number.isFinite(d.getTime()) && d.toISOString().slice(0, 10) === value;
   }
   function emptyData() { return { version: 1, accounts: [], costs: [], payouts: [] }; }
+  function accountSummaries(data, ids) {
+    const selected = ids ? new Set(ids) : null;
+    const summaries = new Map();
+    for (const account of data.accounts) {
+      if (!selected || selected.has(account.id)) summaries.set(account.id, { cost: account.priceCents, received: 0, pending: 0 });
+    }
+    for (const row of data.costs) {
+      const summary = summaries.get(row.accountId);
+      if (summary) summary.cost += row.amountCents;
+    }
+    for (const row of data.payouts) {
+      const summary = summaries.get(row.accountId);
+      if (summary && row.status === 'received') summary.received += row.amountCents;
+      else if (summary && row.status === 'pending') summary.pending += row.amountCents;
+    }
+    for (const summary of summaries.values()) {
+      const { cost, received } = summary;
+      Object.assign(summary, { net: received - cost, roi: cost > 0 ? (received - cost) / cost * 100 : null, remaining: Math.max(cost - received, 0), recovered: cost > 0 ? Math.min(received / cost * 100, 100) : 0 });
+    }
+    return summaries;
+  }
   function accountStats(data, accountId) {
-    const account = data.accounts.find(a => a.id === accountId);
-    if (!account) return { cost: 0, received: 0, pending: 0, net: 0, roi: null, remaining: 0, recovered: 0 };
-    const cost = account.priceCents + data.costs.filter(c => c.accountId === accountId).reduce((n, c) => n + c.amountCents, 0);
-    const received = data.payouts.filter(p => p.accountId === accountId && p.status === 'received').reduce((n, p) => n + p.amountCents, 0);
-    const pending = data.payouts.filter(p => p.accountId === accountId && p.status === 'pending').reduce((n, p) => n + p.amountCents, 0);
-    return { cost, received, pending, net: received - cost, roi: cost > 0 ? (received - cost) / cost * 100 : null, remaining: Math.max(cost - received, 0), recovered: cost > 0 ? Math.min(received / cost * 100, 100) : 0 };
+    return accountSummaries(data, [accountId]).get(accountId) || { cost: 0, received: 0, pending: 0, net: 0, roi: null, remaining: 0, recovered: 0 };
   }
   function totals(data, ids) {
-    const accounts = ids ? data.accounts.filter(a => ids.includes(a.id)) : data.accounts;
-    const sum = accounts.reduce((result, account) => {
-      const s = accountStats(data, account.id);
-      for (const key of ['cost', 'received', 'pending', 'net']) result[key] += s[key];
-      if (s.cost > 0 && s.remaining === 0) result.breakEven += 1;
-      return result;
-    }, { cost: 0, received: 0, pending: 0, net: 0, breakEven: 0 });
-    return { ...sum, count: accounts.length, roi: sum.cost > 0 ? sum.net / sum.cost * 100 : null };
+    const summaries = accountSummaries(data, ids);
+    const sum = { cost: 0, received: 0, pending: 0, net: 0, breakEven: 0 };
+    for (const summary of summaries.values()) {
+      for (const key of ['cost', 'received', 'pending', 'net']) sum[key] += summary[key];
+      if (summary.cost > 0 && summary.remaining === 0) sum.breakEven += 1;
+    }
+    return { ...sum, count: summaries.size, roi: sum.cost > 0 ? sum.net / sum.cost * 100 : null };
   }
   function transactions(data, ids) {
     const accounts = new Map(data.accounts.filter(a => !ids || ids.includes(a.id)).map(a => [a.id, a]));
@@ -65,6 +86,7 @@
     for (const key of ['accounts', 'costs', 'payouts']) insist(Array.isArray(input[key]) && input[key].length <= 20000, `daftar ${key} tidak valid atau terlalu besar.`);
     const ids = new Set();
     const accountIds = new Set();
+    const today = todayIso();
     const text = (v, max = 200) => typeof v === 'string' && v.length <= max;
     const cents = v => Number.isSafeInteger(v) && v >= 0 && v <= 99999999999;
     function checkBase(row) {
@@ -72,6 +94,7 @@
       insist(typeof row.id === 'string' && /^[a-zA-Z0-9_-]{1,80}$/.test(row.id) && !ids.has(row.id), 'ID kosong, duplikat, atau tidak aman.');
       ids.add(row.id);
       insist(validDate(row.date), 'tanggal tidak valid.');
+      insist(row.date <= today, 'tanggal tidak boleh melewati hari ini.');
       insist(row.note === undefined || text(row.note, 10000), 'catatan terlalu panjang.');
       if (row.receipt != null) {
         const r = row.receipt;
@@ -82,6 +105,11 @@
         let decoded;
         try { decoded = atob(payload); } catch (_) { insist(false, 'bukti rusak atau terlalu besar.'); }
         insist(decoded.length > 0 && decoded.length <= RECEIPT_LIMIT && btoa(decoded) === payload, 'bukti rusak atau terlalu besar.');
+        const matches = r.type === 'image/png' ? decoded.startsWith('\x89PNG\r\n\x1a\n')
+          : r.type === 'image/jpeg' ? decoded.startsWith('\xff\xd8\xff')
+            : r.type === 'image/webp' ? decoded.startsWith('RIFF') && decoded.slice(8, 12) === 'WEBP'
+              : decoded.startsWith('%PDF-');
+        insist(matches, 'isi bukti tidak sesuai jenis file. Gunakan PNG, JPG, WebP, atau PDF asli.');
       }
     }
     for (const a of input.accounts) {
@@ -104,8 +132,23 @@
     }
     return JSON.parse(JSON.stringify({ version: 1, accounts: input.accounts, costs: input.costs, payouts: input.payouts }));
   }
+  function serializeBackup(data, exportedAt = new Date().toISOString()) {
+    const json = JSON.stringify({ ...data, app: 'Propfolio', currency: 'USD', exportedAt }, null, 2);
+    if (new Blob([json]).size > BACKUP_LIMIT) throw new Error('Backup lengkap melebihi batas 100 MiB. Kurangi lampiran besar agar journal tetap dapat dipulihkan; perubahan belum disimpan.');
+    return json;
+  }
+  function receiptFilename(receipt) {
+    const extension = RECEIPT_EXTENSIONS[receipt?.type];
+    if (!extension) throw new Error('Jenis bukti tidak didukung.');
+    let name = String(receipt.name || 'bukti').split(/[\\/]/).pop()
+      .replace(/[\x00-\x1f\x7f-\x9f\u200b-\u200f\u202a-\u202e\u2066-\u2069<>:"|?*]/g, '')
+      .replace(/\.[^.]*$/, '').replace(/^[.\s]+|[.\s]+$/g, '').slice(0, 180);
+    if (!name) name = 'bukti';
+    if (/^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(name)) name = `_${name}`;
+    return `${name}.${extension}`;
+  }
   function escapeHtml(value) {
     return String(value ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
   }
-  return { ACCOUNT_STATUSES, PAYOUT_STATUSES, RECEIPT_LIMIT, moneyToCents, validDate, emptyData, accountStats, totals, transactions, monthly, validateData, escapeHtml };
+  return { ACCOUNT_STATUSES, PAYOUT_STATUSES, RECEIPT_LIMIT, BACKUP_LIMIT, todayIso, moneyToCents, validDate, emptyData, accountSummaries, accountStats, totals, transactions, monthly, validateData, serializeBackup, receiptFilename, escapeHtml };
 });

@@ -12,6 +12,8 @@ ALLOWED = {"/", "/index.html", "/core.js", "/storage.js", "/demo.js", "/view.js"
 
 
 class Handler(SimpleHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+
     def do_GET(self):
         if self.path.split("?", 1)[0] not in ALLOWED:
             self.send_error(404)

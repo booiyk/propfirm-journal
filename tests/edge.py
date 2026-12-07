@@ -48,8 +48,7 @@ with sync_playwright() as p:
         assert page.evaluate('document.documentElement.scrollWidth<=innerWidth'), width
         assert page.locator('.topbar [data-action="account"]').is_visible()
     results.append('Overview stays within viewport at seven additional widths')
-    page.locator('.topbar [data-action="account"]').click()
-    expect(page.locator('.toast.error').last).to_contain_text('Mode contoh hanya untuk pratinjau')
+    expect(page.locator('.topbar [data-action="account"]')).to_be_disabled()
     assert page.evaluate('()=>JournalStore.read()')['data']['accounts'][0]['firm']=='Boundary QA'
     results.append('Demo edits blocked and real journal unchanged')
     report={'status':'passed','count':len(results),'checks':results}

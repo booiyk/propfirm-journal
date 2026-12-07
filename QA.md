@@ -1,8 +1,30 @@
 # Laporan QA Propfolio
 
-Status: LULUS untuk pengujian fungsi dan layout terbaru. Catatan timeout dari pengujian sebelum rebuild dipertahankan di bagian kestabilan.
+Status: hasil rebuild dan audit dicatat terpisah di bawah. Batas browser dan hosting tetap berlaku.
 
-## Bukti eksekusi terakhir
+## Hasil audit dan perbaikan — 7 Desember 2026
+
+Pemeriksaan akhir lokal selesai pukul 15.50 WIB. `node --test --test-reporter=spec tests/core.test.cjs` lulus 66/66; `tests/run_browser.py` lulus kelima suite dengan total 90 pemeriksaan: E2E 21, edge 7, layout 15, reliability 23, dan startup 24 siklus buka/reload. Metadata suite: `tests/output/browser-suite-result.json`; laporan terpisah mengikuti nama suite. Tidak ada error JavaScript atau kegagalan request aset pada pengujian akhir.
+
+Sintaks seluruh JavaScript dan AST Python lulus; YAML workflow dan dependensi deploy pada job test diperiksa; `pip check` dan `git diff --check` lulus. Tidak tersedia konfigurasi lint atau langkah build terpisah pada aplikasi statis ini. Server pengujian dihentikan oleh runner. Pemeriksaan HTTP terarah lulus: GET/HEAD, panjang konten HTTP/1.1, header lokal, dan penolakan source pengembang.
+
+Perbaikan terverifikasi:
+
+- Anggaran backup lengkap 100 MiB diperiksa sebelum penyimpanan/ekspor/impor. Kasus 16 lampiran maksimum ditolak sebelum transaksi database dibuka; data lama tidak berubah.
+- Pemulihan JSON valid tersedia saat journal korup. Metadata revisi tetap dibaca tanpa harus menerima data korup; konflik tab lain dan batas safe integer diuji.
+- Tanggal masa depan pada seluruh jenis catatan impor ditolak. MIME yang tidak sesuai signature ditolak; PNG asli bernama HTML diunduh sebagai PNG dengan byte identik.
+- Konfirmasi hapus menyebut akun, firm, jenis transaksi, tanggal, dan nominal. Fokus berpindah dari detail ke input edit; traversal Tab mobile tidak tertutup navigasi tetap.
+- Mode contoh menonaktifkan mutasi dan mempertahankan akses navigasi/detail. Keluar contoh mempertahankan journal pribadi secara persis.
+- Daftar 300 akun/transaksi diuji sebagai enam halaman berisi 50 item, beserta filter dan tombol sebelumnya/berikutnya. Detail 122 transaksi diuji dalam tiga halaman dengan total akun tetap lengkap.
+- Pengingat backup muncul lagi setelah edit; unduhan sesuai data; kontrol penyimpanan tetap menampilkan keputusan browser yang sebenarnya. Guard iframe aplikasi diuji dengan srcdoc karena server lokal sudah menolak framing melalui header.
+- Agregasi total dan ringkasan akun berjalan linear. Benchmark fiktif 10.000 akun + 10.000 biaya + 10.000 payout menghasilkan median sekitar 3,2 ms untuk `Ledger.totals` pada mesin ini; ini bukan jaminan waktu render perangkat lain. Formatter angka/tanggal dicache dan DOM daftar dibatasi pagination.
+- Workflow menguji aplikasi sebelum deployment dan hanya mengemas sembilan file publik. Runtime GitHub Actions dan deployment diverifikasi terpisah melalui GitHub setelah push.
+
+Diagnostik mempersempit timeout startup yang semula belum diketahui: satu request `app.js` gagal dengan `net::ERR_SOCKET_NOT_CONNECTED`, sementara dokumen selesai dimuat dan script lain tersedia. Kegagalan direproduksi pada profil browser baru kelima. Server lokal kemudian memakai HTTP/1.1; 24 siklus buka/reload lulus pada tes terarah, diikuti 24 siklus dalam seluruh suite akhir. Batas timeout tes tidak dinaikkan. Bukti sebelum perbaikan: `tests/output/reload-diagnostic.json`; regresi permanen: `tests/startup.py`.
+
+Tampilan representatif ringkasan mobile, transaksi mobile, serta pengaturan desktop diperiksa langsung setelah integrasi; tema monokrom dipertahankan. Batas Safari/Firefox/perangkat fisik dan origin hosting dicatat di bagian Batas verifikasi.
+
+## Bukti rebuild sebelumnya
 
 Verifikasi 7 Desember 2026 menggunakan Python 3.13.18, Playwright 1.65.3, dan Chromium 159.0.8154.6 pada macOS. Dependency Python tersimpan di `.venv/`, browser di `.cache/ms-playwright/`, dan versinya dicatat di `requirements-dev.txt`. Gunakan `PLAYWRIGHT_BROWSERS_PATH="$PWD/.cache/ms-playwright"` saat menjalankan tes browser dari folder proyek.
 
@@ -46,7 +68,9 @@ Validasi lampiran backup semula menerima Base64 kosong, padding salah, tambahan 
 
 Safari, Firefox, dan perangkat HP fisik belum diuji. Pengujian mobile memakai emulasi viewport Chromium. Pemeriksaan visual mencakup tampilan representatif; ini bukan audit aksesibilitas menyeluruh. Pengukuran overflow browser lulus.
 
-Lampiran diperlakukan sebagai file yang diunduh, bukan dipratinjau sebagai HTML. Validasi MIME/Base64/ukuran bukan pemindai malware atau pemeriksa struktur dokumen mendalam.
+Lampiran diperlakukan sebagai file yang diunduh, bukan dipratinjau sebagai HTML. Validasi MIME/Base64/signature/ukuran dan ekstensi unduhan aman bukan pemindai malware atau pemeriksa struktur dokumen mendalam.
+
+GitHub Pages berbagi origin antarproyek pada hostname yang sama. Isolasi penuh memerlukan hostname/domain khusus; file statis tidak dapat mengatur header HTTP `frame-ancestors` atau `X-Content-Type-Options`. Penolakan iframe oleh aplikasi merupakan pertahanan tambahan, bukan pengganti header hosting.
 
 Screenshot:
 - `tests/output/desktop-empty.png`

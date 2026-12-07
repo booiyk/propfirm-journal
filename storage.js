@@ -17,21 +17,25 @@ window.JournalStore = (() => {
     });
     return database;
   }
-  async function read() {
+  const normalizeRevision = value => Number.isSafeInteger(value) && value >= 0 && value < Number.MAX_SAFE_INTEGER ? value : 0;
+  async function readRecord() {
     const db = await open();
     return new Promise((resolve, reject) => {
       const request = db.transaction('workspace', 'readonly').objectStore('workspace').get('journal');
-      request.onsuccess = () => {
-        try {
-          const value = request.result;
-          resolve(value ? { ...value, data: Ledger.validateData(value.data) } : { data: Ledger.emptyData(), revision: 0, savedAt: null });
-        } catch (err) { reject(err); }
-      };
+      request.onsuccess = () => resolve(request.result);
       request.onerror = () => reject(request.error);
     });
   }
+  async function read() {
+    const value = await readRecord();
+    return value ? { ...value, data: Ledger.validateData(value.data), revision: normalizeRevision(value.revision) } : { data: Ledger.emptyData(), revision: 0, savedAt: null };
+  }
+  async function readRevision() {
+    return normalizeRevision((await readRecord())?.revision);
+  }
   async function save(data, expectedRevision) {
     const safe = Ledger.validateData(data);
+    Ledger.serializeBackup(safe);
     const db = await open();
     return new Promise((resolve, reject) => {
       const transaction = db.transaction('workspace', 'readwrite');
@@ -39,9 +43,9 @@ window.JournalStore = (() => {
       const request = store.get('journal');
       let result, conflict = false;
       request.onsuccess = () => {
-        const revision = request.result?.revision || 0;
+        const revision = normalizeRevision(request.result?.revision);
         if (revision !== expectedRevision) { conflict = true; transaction.abort(); return; }
-        result = { data: safe, revision: revision + 1, savedAt: new Date().toISOString() };
+        result = { data: safe, revision: normalizeRevision(revision + 1), savedAt: new Date().toISOString() };
         store.put(result, 'journal');
       };
       transaction.oncomplete = () => resolve(result);
@@ -61,5 +65,5 @@ window.JournalStore = (() => {
       transaction.onerror = () => reject(transaction.error);
     });
   }
-  return { read, save, backupTime };
+  return { read, readRevision, save, backupTime };
 })();
