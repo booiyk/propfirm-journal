@@ -1,6 +1,14 @@
 # Laporan QA Propfolio
 
-Status: hasil terbaru ada pada bagian pertama; bagian audit dan rebuild setelahnya merupakan riwayat. Batas perangkat fisik, pembaca layar, Safari asli, dan hosting tetap berlaku.
+Status: hasil terbaru ada pada bagian pertama; bagian audit dan rebuild setelahnya merupakan riwayat. Safari asli terverifikasi sebagian; batas pemilih file/unduhan native, perangkat fisik, pembaca layar, dan hosting tetap berlaku.
+
+## Safari asli dan kegagalan baca lampiran — 7 Desember 2026
+
+Safari 27.0.1 memverifikasi 11 fungsi dalam dua tahap dengan fixture fiktif pada sesi otomatis terisolasi: membuka journal kosong, fokus/Escape dialog, tambah/edit akun dan payout, perhitungan biaya/ROI, persistensi setelah reload, isi Blob bukti dan JSON backup, perubahan bulan tanpa mengganti kontrol, batal/konfirmasi impor, navigasi, serta mode contoh yang tidak menimpa journal. Lima fungsi diperiksa pada tahap awal dan enam pada sesi baru dengan fixture setara; ini bukan satu eksekusi penuh tanpa kegagalan. Tidak ada file aplikasi yang diubah sebagai hasil pengujian native tersebut.
+
+SafariDriver memilih file, tetapi kontrol `FileReader` terpisah gagal `NotReadableError` pada path proyek maupun sementara. Byte yang sama berhasil dibaca melalui `File`/`DataTransfer` API, yang dipakai untuk pengujian fungsi lampiran/impor selanjutnya. Ini belum membuktikan bug aplikasi atau kegagalan pemilih file manual. Klik unduhan OS ditahan; hanya isi Blob/JSON, byte, MIME, dan nama file yang diverifikasi, bukan penyimpanan file ke disk. Ringkasan dan sumber bukti: `tests/output/safari-native-summary.json`; laporan lokal dikecualikan dari Git. Seluruh sesi, driver, dan server pengujian telah ditutup. Langkah manual yang tersisa ada di `OPERATIONS.md`.
+
+`tests/edge.py` menambahkan regresi dengan kegagalan `FileReader` yang disengaja: pesan gagal baca harus tampil, data dan revisi harus identik, isian tetap tersedia, dan tombol simpan kembali aktif. Suite edge terbaru lulus 8/8 pada Chromium, Firefox, dan Playwright WebKit (24 pemeriksaan total), termasuk simpan ulang setelah error. Bukti lokal: `tests/output/unreadable-file-regression.json`; server pengujian sudah dihentikan. Parsing sintaks Python dan `git diff --check` lulus; konfigurasi lint/build terpisah tidak tersedia. Suite lain tidak diulang karena tidak ada perubahan kode aplikasi. Kasus ini memeriksa penanganan error aplikasi; hasilnya tidak menggantikan uji pemilih file Safari manual.
 
 ## Perbaikan audit lanjutan — 7 Desember 2026
 
@@ -86,7 +94,7 @@ Validasi lampiran backup semula menerima Base64 kosong, padding salah, tambahan 
 
 ## Batas verifikasi
 
-Chromium, Firefox, dan engine Playwright WebKit telah diuji otomatis. Aplikasi Safari asli, screen reader nyata, dan perangkat HP fisik belum diuji. Pengujian mobile memakai emulasi viewport serta sentuhan sintetis; Firefox tidak mendukung flag emulasi `is_mobile`. Pemeriksaan visual mencakup tampilan representatif; ini bukan audit aksesibilitas menyeluruh. Pengukuran overflow browser lulus.
+Chromium, Firefox, dan engine Playwright WebKit telah diuji otomatis. Safari asli 27.0.1 terverifikasi sebagian sesuai bagian terbaru; pemilih/upload file native dan unduhan ke disk belum terverifikasi. Screen reader nyata dan perangkat HP fisik belum diuji. Pengujian mobile memakai emulasi viewport serta sentuhan sintetis; Firefox tidak mendukung flag emulasi `is_mobile`. Pemeriksaan visual mencakup tampilan representatif; ini bukan audit aksesibilitas menyeluruh. Pengukuran overflow browser lulus.
 
 Lampiran diperlakukan sebagai file yang diunduh, bukan dipratinjau sebagai HTML. Validasi MIME/Base64/signature/ukuran dan ekstensi unduhan aman bukan pemindai malware atau pemeriksa struktur dokumen mendalam.
 

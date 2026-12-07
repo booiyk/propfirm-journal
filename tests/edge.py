@@ -32,6 +32,31 @@ with sync_playwright() as p:
     expect(page.locator('#form-error')).to_contain_text('PNG, JPG, WebP, atau PDF')
     assert page.evaluate('()=>JournalStore.read()')['data']['accounts']==[]
     results.append('Reject unsupported attachment without partial save')
+    before_unreadable = page.evaluate('()=>JournalStore.read()')
+    page.locator('#f-receipt').set_input_files({'name':'fictional-unreadable.png','mimeType':'image/png','buffer':b'fictional unreadable fixture'})
+    page.evaluate('''() => {
+      window.__qaFileReader = window.FileReader;
+      window.FileReader = class {
+        readAsDataURL() {
+          this.error = new DOMException('Unreadable fictional fixture', 'NotReadableError');
+          queueMicrotask(() => this.onerror(new ProgressEvent('error')));
+        }
+      };
+    }''')
+    try:
+        page.locator('#save-record').click()
+        expect(page.locator('#form-error')).to_have_text('Bukti tidak dapat dibaca.')
+        expect(page.locator('#editor')).to_be_visible()
+        expect(page.locator('#save-record')).to_be_enabled()
+        expect(page.locator('#f-firm')).to_have_value('Boundary QA')
+        expect(page.locator('#f-name')).to_have_value('Precision')
+        assert page.evaluate('()=>JournalStore.read()') == before_unreadable
+        results.append('Unreadable attachment preserves journal revision and editable form')
+    finally:
+        page.evaluate('''() => {
+          window.FileReader = window.__qaFileReader;
+          delete window.__qaFileReader;
+        }''')
     page.locator('#f-receipt').set_input_files([])
     page.locator('#save-record').click()
     expect(page.locator('#editor')).not_to_be_visible()

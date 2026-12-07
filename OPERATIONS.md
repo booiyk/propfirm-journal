@@ -37,11 +37,21 @@ Status berikut sengaja tidak dianggap lulus hanya karena CI hijau:
 
 | Pemeriksaan | Langkah dan hasil yang diharapkan | Status |
 | --- | --- | --- |
-| Safari asli | Buka situs pada Safari, tambah/edit akun dan payout, reload, ekspor/impor fixture, verifikasi download dan fokus dialog | Belum dijalankan pada aplikasi Safari asli |
+| Safari asli | Tambah/edit akun dan payout, reload, ekspor/impor fixture, navigasi, serta fokus dialog | Diverifikasi sebagian pada Safari 27.0.1: 11 fungsi dalam dua tahap terisolasi; pemilih/upload file dan penyimpanan unduhan ke disk masih perlu uji manual |
 | Screen reader | VoiceOver/NVDA: telusuri landmark, heading, label form, error, status simpan, navigasi halaman, dan konfirmasi hapus; pengumuman harus bermakna dan fokus tidak hilang | Belum dijalankan dengan pembaca layar nyata |
 | HP fisik | iOS/Android: input uang/tanggal, pemilihan lampiran, keyboard virtual, scroll dialog, unduh backup, rotasi layar, dan tap navigasi | Belum dijalankan pada perangkat fisik |
 
 Tes otomatis memeriksa ARIA snapshot, label kontrol/ID unik, skip link, fokus dialog, keyboard mobile, dan sentuhan sintetis. Tidak ada klaim sertifikasi aksesibilitas menyeluruh.
+
+Pada pengujian Safari asli, SafariDriver berhasil memilih file tetapi pembacaan `FileReader` pada kontrol terpisah gagal `NotReadableError`, baik dari path proyek maupun folder sementara. Byte yang sama dapat dibaca melalui `File`/`DataTransfer` API. Penyebab belum dapat dipastikan sebagai bug aplikasi; hasil ini tidak membuktikan pemilih file manual bermasalah. Impor/lampiran pada tes fungsi memakai File API. Isi Blob/JSON, byte lampiran, MIME, dan nama unduhan diperiksa; klik unduhan OS ditahan sehingga penyimpanan ke disk belum diverifikasi. Bukti lokal: `tests/output/safari-native-summary.json` dan laporan sumber di dalamnya; hasil tersebut tidak masuk Git.
+
+Untuk menuntaskan pemeriksaan manual Safari, gunakan origin/profil khusus pengujian yang journal-nya dipastikan kosong dan fixture fiktif, lalu:
+
+1. Tambahkan akun dengan PNG/PDF melalui pemilih file Safari, simpan, dan reload; akun serta lampiran harus tetap tersedia tanpa pesan gagal baca.
+2. Unduh bukti dan backup JSON; periksa file benar-benar tersimpan, bukti dapat dibuka, serta isi backup sesuai fixture.
+3. Edit nama akun, pilih backup tadi lewat pemilih file, batalkan pemulihan, lalu ulangi dan konfirmasi; batal harus mempertahankan edit, sedangkan konfirmasi harus mengembalikan fixture beserta lampirannya.
+
+Jangan menjalankan pemulihan ini pada journal pribadi: konfirmasi impor mengganti seluruh journal tujuan. Pengujian Safari otomatis memakai sesi terisolasi dan sudah menutup browser, driver, serta server miliknya sendiri.
 
 ## Lisensi
 
